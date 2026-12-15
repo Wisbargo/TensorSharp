@@ -51,6 +51,7 @@ namespace TensorSharp.Cli
             // the configuration's files is downloaded.
             try
             {
+                args = BundledModel.ApplyDefaults(args);
                 args = ConfigFileArgs.Expand(args,
                     preview => TensorSharp.Models.LoraHostPreflight.CheckPreview(preview, TensorSharp.Models.LoraHost.Cli));
                 // The switch in MainCore matches the exact lower-case spaced spelling only,

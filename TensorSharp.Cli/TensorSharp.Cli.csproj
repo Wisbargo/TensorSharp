@@ -65,4 +65,5 @@
     </ItemGroup>
     <Copy SourceFiles="@(MlxNativeBinary)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
   </Target>
+  <Import Project="../eng/single-file-model/Bundle.targets" />
 </Project>

@@ -1,0 +1,72 @@
+<Project>
+  <UsingTask TaskName="ValidateTinyGguf" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ModelPath ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        using (var file = System.IO.File.OpenRead(ModelPath))
+        {
+            if (file.Length > 1500000000)
+            {
+                Log.LogError("This experiment supports GGUF models below 1.5 GB. Choose a tiny quantized model.");
+                return false;
+            }
+            using (var reader = new System.IO.BinaryReader(file))
+            {
+                if (file.Length < 24 || reader.ReadUInt32() != 0x46554747)
+                {
+                    Log.LogError("BundledModelPath is not a GGUF file (missing GGUF header).");
+                    return false;
+                }
+                uint version = reader.ReadUInt32();
+                ulong tensorCount = reader.ReadUInt64();
+                ulong metadataCount = reader.ReadUInt64();
+                if ((version != 2 && version != 3) || tensorCount == 0 || metadataCount == 0
+                    || tensorCount > (ulong)file.Length / 24 || metadataCount > (ulong)file.Length / 12)
+                {
+                    Log.LogError("BundledModelPath has an invalid GGUF header (version or tensor/metadata counts). " +
+                        "Use a complete real model, not a packaging fixture or download error page.");
+                    return false;
+                }
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <!-- Opt in with -p:BundledModelPath=C:\models\tiny.gguf. No model is downloaded. -->
+  <PropertyGroup Condition="'$(BundledModelPath)' != ''">
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <!-- Also bundle the CLI's existing skills, notices and native media assets.
+         The .NET host extracts these; the GGUF resource is cached by our host. -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>embedded</DebugType>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BundledModelPath)' != ''">
+    <EmbeddedResource Include="$(BundledModelPath)" LogicalName="TensorSharp.BundledModel.gguf" />
+  </ItemGroup>
+  <Target Name="ValidateBundledModel" BeforeTargets="PrepareForBuild" Condition="'$(BundledModelPath)' != ''">
+    <Error Condition="!Exists('$(BundledModelPath)')" Text="BundledModelPath must name an existing GGUF file." />
+    <ValidateTinyGguf ModelPath="$(BundledModelPath)" />
+  </Target>
+  <Target Name="HashBundledModel" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ValidateBundledModel"
+          Condition="'$(BundledModelPath)' != ''">
+    <GetFileHash Files="$(BundledModelPath)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_BundledModelHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="BundledModelSha256" Value="%(_BundledModelHash.FileHash)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ExcludeBundledDebugSymbols" BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(BundledModelPath)' != ''">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -267,10 +267,15 @@ namespace TensorSharp.Models
                         float* kP = (float*)kPtrL;
                         float* vP = (float*)vPtrL;
                         float* rP = (float*)rPtrL;
-                        float* scoresBuf = stackalloc float[groupSizeLocal * totalSeqLenLocal];
-                        AttentionDecodeKVHeadGrouped(kvHead, qP, kP, vP, rP, scoresBuf,
-                            headDimLocal, maxSeqLenLocal, groupSizeLocal,
-                            totalSeqLenLocal, scaleLocal);
+                        float[] scoresBuf = ArrayPool<float>.Shared.Rent(checked(groupSizeLocal * totalSeqLenLocal));
+                        try
+                        {
+                            fixed (float* scores = scoresBuf)
+                                AttentionDecodeKVHeadGrouped(kvHead, qP, kP, vP, rP, scores,
+                                    headDimLocal, maxSeqLenLocal, groupSizeLocal,
+                                    totalSeqLenLocal, scaleLocal);
+                        }
+                        finally { ArrayPool<float>.Shared.Return(scoresBuf); }
                     });
                 }
                 else
@@ -306,10 +311,15 @@ namespace TensorSharp.Models
                                 float* part = (float*)partialPtrL +
                                     (long)taskIdx * partialFloatsPerChunk;
 
-                                float* scoresLocal = stackalloc float[groupSizeLocal * kLen];
-                                AttentionDecodeChunkPartial(kvHead, kStart, kLen, qP, kP, vP,
-                                    part, scoresLocal,
-                                    headDimLocal, maxSeqLenLocal, groupSizeLocal, scaleLocal);
+                                float[] scoresLocal = ArrayPool<float>.Shared.Rent(checked(groupSizeLocal * kLen));
+                                try
+                                {
+                                    fixed (float* scores = scoresLocal)
+                                        AttentionDecodeChunkPartial(kvHead, kStart, kLen, qP, kP, vP,
+                                            part, scores,
+                                            headDimLocal, maxSeqLenLocal, groupSizeLocal, scaleLocal);
+                                }
+                                finally { ArrayPool<float>.Shared.Return(scoresLocal); }
                             });
 
                             CpuParallel.For(numKVHeadsLocal, kvHead =>
@@ -331,12 +341,15 @@ namespace TensorSharp.Models
             }
             else
             {
-                float* scores = stackalloc float[groupSize * totalSeqLen];
-                for (int kvHead = 0; kvHead < numKVHeads; kvHead++)
+                float[] scoresBuf = ArrayPool<float>.Shared.Rent(checked(groupSize * totalSeqLen));
+                try
                 {
-                    AttentionDecodeKVHeadGrouped(kvHead, qPtr, kPtr, vPtr, rPtr, scores,
-                        headDim, maxSeqLen, groupSize, totalSeqLen, scale);
+                    fixed (float* scores = scoresBuf)
+                        for (int kvHead = 0; kvHead < numKVHeads; kvHead++)
+                            AttentionDecodeKVHeadGrouped(kvHead, qPtr, kPtr, vPtr, rPtr, scores,
+                                headDim, maxSeqLen, groupSize, totalSeqLen, scale);
                 }
+                finally { ArrayPool<float>.Shared.Return(scoresBuf); }
             }
         }
 
@@ -685,20 +698,30 @@ namespace TensorSharp.Models
                     ushort* kP = (ushort*)kPtrL;
                     ushort* vP = (ushort*)vPtrL;
                     float* rP = (float*)rPtrL;
-                    float* scoresBuf = stackalloc float[groupSizeLocal * totalSeqLenLocal];
-                    AttentionDecodeKVHeadGroupedF16(kvHead, qP, kP, vP, rP, scoresBuf,
-                        headDimLocal, maxSeqLenLocal, groupSizeLocal,
-                        totalSeqLenLocal, scaleLocal);
+                    // Context-sized scratch must not live on a CPU worker's 512 KiB stack:
+                    // GQA group=4 reaches 512 KiB at only 32,768 tokens.
+                    float[] scoresBuf = ArrayPool<float>.Shared.Rent(checked(groupSizeLocal * totalSeqLenLocal));
+                    try
+                    {
+                        fixed (float* scores = scoresBuf)
+                            AttentionDecodeKVHeadGroupedF16(kvHead, qP, kP, vP, rP, scores,
+                                headDimLocal, maxSeqLenLocal, groupSizeLocal,
+                                totalSeqLenLocal, scaleLocal);
+                    }
+                    finally { ArrayPool<float>.Shared.Return(scoresBuf); }
                 });
             }
             else
             {
-                float* scores = stackalloc float[groupSize * totalSeqLen];
-                for (int kvHead = 0; kvHead < numKVHeads; kvHead++)
+                float[] scoresBuf = ArrayPool<float>.Shared.Rent(checked(groupSize * totalSeqLen));
+                try
                 {
-                    AttentionDecodeKVHeadGroupedF16(kvHead, qPtr, kPtr, vPtr, rPtr, scores,
-                        headDim, maxSeqLen, groupSize, totalSeqLen, scale);
+                    fixed (float* scores = scoresBuf)
+                        for (int kvHead = 0; kvHead < numKVHeads; kvHead++)
+                            AttentionDecodeKVHeadGroupedF16(kvHead, qPtr, kPtr, vPtr, rPtr, scores,
+                                headDim, maxSeqLen, groupSize, totalSeqLen, scale);
                 }
+                finally { ArrayPool<float>.Shared.Return(scoresBuf); }
             }
         }
 

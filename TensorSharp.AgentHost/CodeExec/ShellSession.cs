@@ -1508,7 +1508,11 @@ namespace TensorSharp.AgentHost.CodeExec
             sb.Append("  ForEach-Object { \"$($_.Name)=$($_.Value)\" } |\n");
             sb.Append("  Set-Content -LiteralPath $__ts_env -ErrorAction SilentlyContinue } catch { }\n");
             sb.Append("}\n");
-            sb.Append("exit $__ts_rc\n");
+            // `exit` aborts Windows PowerShell's delayed table formatter. A normal
+            // Get-ChildItem | Select-Object Name then returned only a newline with
+            // exit 0. Request host termination after the pipeline drains instead;
+            // keep native-command status without piping/re-encoding native output.
+            sb.Append("$host.SetShouldExit($__ts_rc)\n");
             return sb.ToString();
         }
 

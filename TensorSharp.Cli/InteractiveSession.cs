@@ -1187,6 +1187,7 @@ namespace TensorSharp.Cli
                 int maxRounds = _skillToolContext != null
                     ? Math.Max(1, _skillOptions.RoundsFor(_skillToolContext.CodeRunner is { CanRun: true }))
                     : 1;
+                SkillToolResult? lastToolResult = null;
                 for (int round = 1; round <= maxRounds; round++)
                 {
                     List<ToolCall> toolCalls = Stream(renderHistory, cancellationToken);
@@ -1223,9 +1224,19 @@ namespace TensorSharp.Cli
                         cancellationToken.ThrowIfCancellationRequested();
                         var result = SkillTools.Execute(call, _skillToolContext,
                             cancellationToken: cancellationToken);
+                        lastToolResult = result;
                         Console.WriteLine(
-                            $"[skill] {call.Name} {result.SkillId ?? "?"} {result.ResourcePath ?? string.Empty}"
+                            (result.SkillId == null
+                                ? $"[tool] {call.Name}"
+                                : $"[skill] {call.Name} {result.SkillId} {result.ResourcePath ?? string.Empty}")
                             + (result.Ok ? string.Empty : " (failed)"));
+                        if (call.Name == TensorSharp.AgentHost.CodeExec.ShellTools.ShellToolName)
+                        {
+                            // Keep command evidence visible even if a small model copies
+                            // a filename incorrectly or never produces a final answer.
+                            Console.WriteLine("[tool output]");
+                            Console.WriteLine(result.Content);
+                        }
                         _log.LogInformation(LogEventIds.SkillToolInvoked,
                             "interactive.skills.tool round={Round} tool={Tool} skill={SkillId} path={Path} ok={Ok} bytes={Bytes}",
                             round, call.Name, result.SkillId ?? "-", result.ResourcePath ?? "-",
@@ -1249,7 +1260,22 @@ namespace TensorSharp.Cli
                             "Error: the limit on tool calls for this turn has been reached. Answer now "
                             + "using what you have already read, and say which part you could not check.",
                             null));
-                        Stream(BuildRenderHistoryForContinuation(), cancellationToken);
+                        List<ToolCall> unexecuted = Stream(BuildRenderHistoryForContinuation(), cancellationToken);
+                        if (unexecuted.Count > 0)
+                        {
+                            Console.WriteLine("[The model did not provide a final answer; additional tool calls were not executed.]");
+                            foreach (ToolCall call in unexecuted)
+                            {
+                                Console.WriteLine($"[tool call not executed] {call.Name}");
+                                _history.Add(BuildSkillResultMessage(
+                                    "Error: this tool call was not executed because the turn's tool limit was reached.", call.Name));
+                            }
+                            if (lastToolResult is { } last)
+                            {
+                                Console.WriteLine("Last tool result (not a model answer):");
+                                Console.WriteLine(last.Content);
+                            }
+                        }
                         break;
                     }
 
